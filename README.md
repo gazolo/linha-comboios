@@ -2,13 +2,21 @@
 
 [Painel público](https://linha-comboios-23dez26.gazolo.chatgpt.site/) dos Alfa Pendular e Intercidades no troço entre Lisboa e Porto Campanhã.
 
-## Atualizar a pedido
+## Atualização diária
+
+O GitHub Actions agenda a recolha de 10 em 10 minutos, todos os dias, das **05h00 às 02h00** (inclusive), à hora de Lisboa. O relógio acompanha a hora de verão. A última execução é às 02h00. A partir da meia-noite, o painel ainda mostra os comboios do dia anterior, para acompanhar as viagens noturnas. O novo dia de serviço começa às 05h00. A primeira recolha desse dia volta a verificar toda a lista.
+
+O GitHub pode atrasar ou saltar execuções nos períodos de maior procura. A recolha automática preserva as chegadas já confirmadas e consulta os restantes serviços. Se uma execução estiver em curso, a seguinte aguarda. A hora da última consulta é a dos dados, independentemente da hora a que se abre a página.
+
+O painel procura novas publicações enquanto está visível e ao regressar ao separador. Mantém a tabela se o GitHub estiver inacessível. As atualizações funcionam sem uma sessão de ChatGPT e sem a página aberta.
+
+## Atualizar também a pedido
 
 1. Abrir **Actions → Atualizar Linha do Norte → Run workflow** no GitHub.
 2. Escolher **main**, iniciar a execução e aguardar a conclusão.
 3. No painel, carregar em **Atualizar**. O botão consulta o último ficheiro publicado no GitHub. O endereço público pode demorar alguns minutos a refletir uma alteração.
 
-A recolha só é iniciada por quem tem permissão de escrita no repositório. O workflow usa o token temporário do GitHub para publicar exclusivamente `dados.json`. Não requer uma chave pessoal, chamadas a modelos, uma conversa ou uma tarefa no ChatGPT. Não há execução periódica.
+A recolha manual requer permissão de escrita no repositório e volta a consultar todos os números. O workflow usa o token temporário do GitHub para publicar exclusivamente `dados.json`. Não requer uma chave pessoal, chamadas a modelos, uma conversa ou uma tarefa no ChatGPT.
 
 ## Fontes e limites
 
