@@ -13,6 +13,7 @@ LISBON = ZoneInfo("Europe/Lisbon")
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "dados.json"
 CP = json.loads((ROOT / "horarios.json").read_text(encoding="utf-8"))
+BRAGA = json.loads((ROOT / "braga.json").read_text(encoding="utf-8"))
 NUMBERS = sorted(set(CP) | {"522", "525", "526", "527"})
 IP = "https://servicos.infraestruturasdeportugal.pt/pt-pt/horarios"
 READ = r"""() => ({
@@ -39,12 +40,35 @@ def key(txt):
 
 
 NAMES = {key(s[0]): s[0] for entry in CP.values() for s in entry["times"]}
-NAMES.update({"lisboaapolonia": "Lisboa Santa Apolónia", "lisboastapolonia": "Lisboa Santa Apolónia",
+NAMES.update({"braga": "Braga", "nine": "Nine", "famalicao": "Famalicão",
+              "vilanovadefamalicao": "Famalicão", "vnfamalicao": "Famalicão", "lisboaapolonia": "Lisboa Santa Apolónia", "lisboastapolonia": "Lisboa Santa Apolónia",
               "lisboastaapolonia": "Lisboa Santa Apolónia", "vilafrdexira": "Vila Franca de Xira",
               "vilafranca": "Vila Franca de Xira", "vfxira": "Vila Franca de Xira",
               "fatima": "Chão de Maçãs - Fátima", "alfarelos": "Granja do Ulmeiro - Alfarelos",
               "gaiadevesas": "Vila Nova de Gaia - Devesas", "vngaiadevesas": "Vila Nova de Gaia - Devesas",
               "campanha": "Porto Campanhã"})
+
+
+def extend_braga(n, ref, stops, nodes=None, names=None, passed=-1):
+    """Use CP departures at intermediate stations and arrival at the terminus."""
+    if n not in BRAGA or not ref:
+        return stops
+    south = bool(ref["offset"])
+    route = ["Braga", "Nine", "Famalicão"]
+    if not south:
+        route.reverse()
+    if names is not None:
+        extra = names[:3] if south else names[-3:]
+        if extra != route or len(names) != ref["length"]:
+            return stops
+        if nodes[0 if south else -1][2] != BRAGA[n][0 if south else -1]:
+            return stops
+    offset = 0 if south else len(stops)
+    more = [[tm, name, offset+i <= passed] for i,(tm,name) in enumerate(zip(BRAGA[n], route))]
+    if south:
+        return more + stops
+    stops[-1][0] = ref["times"][-1][2]
+    return stops + more
 
 
 def parse(n, day, raw, moment):
@@ -57,9 +81,9 @@ def parse(n, day, raw, moment):
     if cancelled and not nodes and ref:
         return dict(n=n, k="s", delay="", at=moment.strftime("%H:%M:%S"), checked=moment.date().isoformat(),
                     partial=bool(re.search("parcial|entre ", status)),
-                    longer=len(ref["times"]) < ref["length"],
-                    stops=[[a if i == len(ref["times"])-1 else b, name, False]
-                           for i, (name,a,b) in enumerate(ref["times"])])
+                    longer=n not in BRAGA and len(ref["times"]) < ref["length"],
+                    stops=extend_braga(n, ref, [[a if i == len(ref["times"])-1 else b, name, False]
+                           for i, (name,a,b) in enumerate(ref["times"])]))
     if not nodes or any(not isinstance(p, bool) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", t or "")
                         for name,p,t in nodes):
         raise ValueError("Paragens incompletas")
@@ -105,8 +129,16 @@ def parse(n, day, raw, moment):
             first = minutes
         prev = minutes
         stops.append([hhmm,names[p],p <= passed])
+    if use_cp:
+        stops = extend_braga(n, ref, stops, nodes, names, passed)
+    if "Braga" in names and len(stops) != len(nodes):
+        # Alteração ao horário de referência: usar o percurso efetivo da IP.
+        if None in names or "Braga" not in (names[0], names[-1]):
+            raise ValueError("Percurso de Braga incompleto")
+        stops = [[x[2], names[p], p <= passed] for p,x in enumerate(nodes)]
+        use_cp = False
     return dict(n=n, k=k, at=moment.strftime("%H:%M:%S"), checked=moment.date().isoformat(),
-                stops=stops, longer=i>0 or j+1<len(nodes),
+                stops=stops, longer=len(stops)<len(nodes),
                 delay=str(int(delay[1])) if k=="d" else "", reference=not use_cp,
                 partial=cancelled and bool(re.search("parcial|entre ", status)))
 
@@ -137,7 +169,7 @@ def gather(day, old, collect, scheduled=False):
     rows, failed, fresh, confirmed = [], [], 0, 0
     for n in NUMBERS:
         prior = previous.get(n)
-        if scheduled and prior and prior["k"] == "r":
+        if scheduled and prior and prior["k"] == "r" and not (n in BRAGA and prior.get("longer")):
             # A confirmed arrival needs no further requests during this service day.
             rows.append(prior)
             confirmed += 1
@@ -181,6 +213,9 @@ def main():
         raise SystemExit("A recolha ultrapassou a mudança do dia de serviço.")
     # Registar cada verificação válida, mesmo quando todas as chegadas já estão confirmadas.
     payload["verified_at"] = checked_at.isoformat(timespec="seconds")
+    for field in ("interval", "mode_at"):
+        if field in old:
+            payload[field] = old[field]
     tmp = DATA.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload,ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8")
     tmp.replace(DATA)

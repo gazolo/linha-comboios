@@ -9,12 +9,18 @@ run-name: ${{ inputs.instante && format('Ciclo · {0}', inputs.instante) || (git
         required: false
         type: string
         default: ''
+  workflow_run:
+    workflows: ['Frequência de atualização']
+    types: [completed]
+    branches: [main]
   push:
     branches: [main]
     paths:
       - '.github/workflows/atualizar.yml'
   schedule:
-    - cron: '7,37 * * * *'
+    - cron: '7 * * * *'
+      timezone: Europe/Lisbon
+    - cron: '37 * * * *'
       timezone: Europe/Lisbon
 
 permissions: {}
@@ -24,6 +30,7 @@ jobs:
     if: >-
       github.repository == 'gazolo/linha-comboios' && github.ref == 'refs/heads/main' &&
       github.event.repository.private == false &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
       (github.event_name != 'workflow_dispatch' || inputs.instante != '')
     runs-on: ubuntu-latest
     environment:
@@ -33,6 +40,7 @@ jobs:
       group: linha-norte-relogio-${{ inputs.instante || 'inicio' }}
       cancel-in-progress: false
     permissions:
+      contents: read
       actions: write
     timeout-minutes: 4
     outputs:
@@ -42,6 +50,7 @@ jobs:
         id: timer
         env:
           GH_TOKEN: ${{ github.token }}
+          CRON: ${{ github.event.schedule }}
           DUE: ${{ inputs.instante }}
         shell: python
         run: |
@@ -65,6 +74,25 @@ jobs:
                   print("Ciclo expirado. A verificação periódica assegura a recuperação.")
                   raise SystemExit(0)
               time.sleep(max(0, delay))
+
+          feed = json.loads(subprocess.check_output([
+              "gh","api","-H","Accept: application/vnd.github.raw+json",
+              f"repos/{os.environ['GITHUB_REPOSITORY']}/contents/dados.json?ref=main"
+          ]))
+          mode = feed.get("interval", 10)
+          if mode == 0:
+              print("Parado. Sem recolha automática.")
+              raise SystemExit(0)
+          if mode == 60:
+              # Ignorar o ciclo curto em espera e a verificação de recuperação.
+              if not due and os.environ.get("CRON", "") in ("", "7 * * * *"):
+                  local = datetime.now(lisbon)
+                  if local.hour >= 5 or local.hour < 2 or (local.hour == 2 and local.minute < 10):
+                      with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                          print("recolher=true", file=out)
+              raise SystemExit(0)
+          if mode != 10:
+              raise SystemExit("Frequência inválida")
 
           # Evitar uma segunda sequência em caso de recuperação, repetição ou edição.
           recent = subprocess.check_output([
@@ -121,24 +149,35 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      - name: Confirmar o modo antes da consulta
+        id: check
+        run: |
+          if [ "$LINHA_AUTO" = 1 ] && [ "$(jq '.interval // 10' dados.json)" = 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Preparar o navegador
+        if: steps.check.outputs.skip != 'true'
         run: |
           python3 -m venv "$RUNNER_TEMP/ambiente"
           source "$RUNNER_TEMP/ambiente/bin/activate"
           pip install playwright==1.62.0
           python -m playwright install --with-deps chromium
       - name: Validar horários e consultar as fichas da IP
+        if: steps.check.outputs.skip != 'true'
         run: |
           source "$RUNNER_TEMP/ambiente/bin/activate"
           python -m unittest -q
           python atualizar.py
       - name: Publicar apenas os dados da Linha do Norte
+        if: steps.check.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if git diff --quiet -- dados.json; then exit 0; fi
           base=$(git rev-parse HEAD:dados.json)
+          atual=$(gh api "repos/$GITHUB_REPOSITORY/contents/dados.json?ref=main" --jq .sha)
+          if [ "$base" != "$atual" ]; then echo "Configuração ou dados alterados. Resultado descartado."; exit 0; fi
           jq -n --arg sha "$base" --rawfile source dados.json \
             '{branch:"main",message:"Atualizar circulação da Linha do Norte",sha:$sha,content:($source|@base64)}' \
           | gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/dados.json" --input - --silent

@@ -1,0 +1,52 @@
+name: Frequência de atualização
+run-name: "Frequência · ${{ inputs.frequencia }}"
+'on':
+  workflow_dispatch:
+    inputs:
+      frequencia:
+        description: Atualizações automáticas da Linha do Norte
+        required: true
+        type: choice
+        default: '10 minutos'
+        options:
+          - '10 minutos'
+          - '60 minutos'
+          - 'Parado'
+
+permissions:
+  contents: write
+concurrency:
+  group: linha-norte-frequencia
+  cancel-in-progress: false
+
+jobs:
+  definir:
+    if: github.repository == 'gazolo/linha-comboios' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Guardar frequência sem alterar o horário nem a hora da consulta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.frequencia }}
+        shell: python
+        run: |
+          import base64, json, os, subprocess, time
+          mode = {"10 minutos": 10, "60 minutos": 60, "Parado": 0}[os.environ["MODE"]]
+          path = "repos/" + os.environ["GITHUB_REPOSITORY"] + "/contents/dados.json"
+          for attempt in range(3):
+              current = json.loads(subprocess.check_output(["gh", "api", path+"?ref=main"]))
+              data = json.loads(base64.b64decode(current["content"]))
+              data.update(interval=mode, mode_at=time.time_ns()//1000000)
+              raw = json.dumps(data, ensure_ascii=False, separators=(",",":"))+"\n"
+              body = dict(branch="main", sha=current["sha"], message="Frequência · "+os.environ["MODE"],
+                          content=base64.b64encode(raw.encode()).decode())
+              result = subprocess.run(["gh","api","-X","PUT",path,"--input","-","--silent"],
+                                      input=json.dumps(body), text=True)
+              if result.returncode == 0:
+                  break
+              time.sleep(2)
+          else:
+              raise SystemExit("Não foi possível guardar a frequência.")
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as out:
+              print("### Frequência guardada — "+os.environ["MODE"],file=out)
