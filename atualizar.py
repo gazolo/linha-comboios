@@ -176,8 +176,11 @@ def main():
         automatic = os.getenv("LINHA_AUTO") == "1" or os.getenv("GITHUB_EVENT_NAME") == "schedule"
         payload = gather(day, old, collect, scheduled=automatic)
         browser.close()
-    if service_day(datetime.now(LISBON)) != day:
+    checked_at = datetime.now(LISBON)
+    if service_day(checked_at) != day:
         raise SystemExit("A recolha ultrapassou a mudança do dia de serviço.")
+    # Registar cada verificação válida, mesmo quando todas as chegadas já estão confirmadas.
+    payload["verified_at"] = checked_at.isoformat(timespec="seconds")
     tmp = DATA.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload,ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8")
     tmp.replace(DATA)
