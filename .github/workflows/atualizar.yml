@@ -1,6 +1,11 @@
 name: Atualizar Linha do Norte
 'on':
   workflow_dispatch:
+  schedule:
+    - cron: '*/10 0-1,5-23 * * *'
+      timezone: Europe/Lisbon
+    - cron: '0 2 * * *'
+      timezone: Europe/Lisbon
 
 permissions:
   contents: write
@@ -15,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Preparar o navegador
