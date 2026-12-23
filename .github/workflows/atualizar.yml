@@ -1,6 +1,10 @@
 name: Atualizar Linha do Norte
 'on':
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/atualizar.yml'
   schedule:
     - cron: '*/10 0-1,5-23 * * *'
       timezone: Europe/Lisbon
@@ -22,6 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: main
           persist-credentials: false
       - name: Preparar o navegador
         run: |
