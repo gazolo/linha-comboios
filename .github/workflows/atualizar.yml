@@ -1,0 +1,41 @@
+name: Atualizar Linha do Norte
+'on':
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linha-norte
+  cancel-in-progress: false
+
+jobs:
+  recolha:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Preparar o navegador
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ambiente"
+          source "$RUNNER_TEMP/ambiente/bin/activate"
+          pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+      - name: Validar horários e consultar as fichas da IP
+        run: |
+          source "$RUNNER_TEMP/ambiente/bin/activate"
+          python -m unittest -q
+          python atualizar.py
+      - name: Publicar apenas os dados da Linha do Norte
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- dados.json; then exit 0; fi
+          base=$(git rev-parse HEAD:dados.json)
+          jq -n --arg sha "$base" --rawfile source dados.json \
+            '{branch:"main",message:"Atualizar circulação da Linha do Norte",sha:$sha,content:($source|@base64)}' \
+          | gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/dados.json" --input - --silent
