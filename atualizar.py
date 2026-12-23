@@ -173,7 +173,8 @@ def main():
         def collect(n):
             time.sleep(0.65)
             return scrape(page,n,day)
-        payload = gather(day,old,collect,scheduled=os.getenv("GITHUB_EVENT_NAME") == "schedule")
+        automatic = os.getenv("LINHA_AUTO") == "1" or os.getenv("GITHUB_EVENT_NAME") == "schedule"
+        payload = gather(day, old, collect, scheduled=automatic)
         browser.close()
     if service_day(datetime.now(LISBON)) != day:
         raise SystemExit("A recolha ultrapassou a mudança do dia de serviço.")
