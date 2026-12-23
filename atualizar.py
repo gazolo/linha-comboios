@@ -1,10 +1,10 @@
-"""Recolha manual do painel público da IP, apenas para a Linha do Norte."""
+"""Recolha periódica ou manual do painel da IP para a Linha do Norte."""
 import json
 import os
 import re
 import time
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from playwright.sync_api import sync_playwright, Error as BrowserError
@@ -22,6 +22,11 @@ READ = r"""() => ({
     nodes: Array.from(document.querySelectorAll('.nodesPassagemComboio .nomeEstacao'), el =>
         [el.innerText.trim(), el.nextElementSibling?.classList.contains('passou-true'),
         el.nextElementSibling?.nextElementSibling?.innerText.trim()])})"""
+
+
+def service_day(moment):
+    local = moment.astimezone(LISBON)
+    return (local.date() - timedelta(days=int(local.hour < 5))).isoformat()
 
 
 def flat(txt):
@@ -50,7 +55,7 @@ def parse(n, day, raw, moment):
     nodes = raw.get("nodes", [])
     ref = CP.get(n)
     if cancelled and not nodes and ref:
-        return dict(n=n, k="s", delay="", at=moment.strftime("%H:%M:%S"),
+        return dict(n=n, k="s", delay="", at=moment.strftime("%H:%M:%S"), checked=moment.date().isoformat(),
                     partial=bool(re.search("parcial|entre ", status)),
                     longer=len(ref["times"]) < ref["length"],
                     stops=[[a if i == len(ref["times"])-1 else b, name, False]
@@ -68,7 +73,9 @@ def parse(n, day, raw, moment):
                   [(names[p], nodes[p][2]) for p in range(i,j+1)])
     delay = re.search(r"atraso\s*(?:de|:)?\s*(\d{1,4})\s*min", status)
     start, end = nodes[0][2], nodes[-1][2]
-    tm = moment.strftime("%H:%M")
+    # Compare complete local dates, including arrivals on the following day.
+    tm = moment.strftime("%Y-%m-%d %H:%M")
+    finish = (datetime.fromisoformat(day) + timedelta(days=int(end < start))).date().isoformat()
     passed = max((p for p,x in enumerate(nodes) if x[1]), default=-1)
     if cancelled:
         k = "s"
@@ -79,9 +86,9 @@ def parse(n, day, raw, moment):
         k = "d"
     elif re.search("circula|em curso|em marcha|em transito", status):
         k = "c"
-    elif passed >= 0 and (tm < end or end < start):
+    elif passed >= 0 and tm < f"{finish} {end}":
         k = "c"
-    elif passed < 0 and (status.startswith(("programad","previst")) or (not status and tm < start)):
+    elif passed < 0 and (status.startswith(("programad","previst")) or (not status and tm < f"{day} {start}")):
         k = "p"
     else:
         k = "u"
@@ -98,7 +105,8 @@ def parse(n, day, raw, moment):
             first = minutes
         prev = minutes
         stops.append([hhmm,names[p],p <= passed])
-    return dict(n=n, k=k, at=moment.strftime("%H:%M:%S"), stops=stops, longer=i>0 or j+1<len(nodes),
+    return dict(n=n, k=k, at=moment.strftime("%H:%M:%S"), checked=moment.date().isoformat(),
+                stops=stops, longer=i>0 or j+1<len(nodes),
                 delay=str(int(delay[1])) if k=="d" else "", reference=not use_cp,
                 partial=cancelled and bool(re.search("parcial|entre ", status)))
 
@@ -119,16 +127,21 @@ def scrape(page, n, day):
                                       page.locator("body").inner_text(), re.I):
         return None
     now = datetime.now(LISBON)
-    if now.date().isoformat() != day:
-        raise SystemExit("Mudou o dia em Lisboa. Repete a atualização.")
+    if service_day(now) != day:
+        raise SystemExit("Começou outro dia de serviço. A próxima execução usará a nova data.")
     return parse(n, day, data, now)
 
 
-def gather(day, old, collect):
+def gather(day, old, collect, scheduled=False):
     previous = {r["n"]:r for r in old["rows"]} if old.get("date")==day else {}
-    rows, failed, fresh = [], [], 0
+    rows, failed, fresh, confirmed = [], [], 0, 0
     for n in NUMBERS:
         prior = previous.get(n)
+        if scheduled and prior and prior["k"] == "r":
+            # A confirmed arrival needs no further requests during this service day.
+            rows.append(prior)
+            confirmed += 1
+            continue
         try:
             row = collect(n)
             if not row:
@@ -145,14 +158,14 @@ def gather(day, old, collect):
             if prior:
                 rows.append(prior)
             if len(failed)>=5 and not fresh:
-                break
-    if fresh < 15:
+                raise SystemExit("A IP não devolveu dados suficientes. Registo anterior preservado.")
+    if fresh + confirmed < 15 or (not fresh and failed):
         raise SystemExit("Consulta insuficiente. Registo anterior preservado.")
     return dict(rev=1,date=day,rows=rows,failed=failed)
 
 
 def main():
-    day = datetime.now(LISBON).date().isoformat()
+    day = service_day(datetime.now(LISBON))
     old = json.loads(DATA.read_text(encoding="utf-8")) if DATA.exists() else {}
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
@@ -160,8 +173,10 @@ def main():
         def collect(n):
             time.sleep(0.65)
             return scrape(page,n,day)
-        payload = gather(day,old,collect)
+        payload = gather(day,old,collect,scheduled=os.getenv("GITHUB_EVENT_NAME") == "schedule")
         browser.close()
+    if service_day(datetime.now(LISBON)) != day:
+        raise SystemExit("A recolha ultrapassou a mudança do dia de serviço.")
     tmp = DATA.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload,ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8")
     tmp.replace(DATA)
