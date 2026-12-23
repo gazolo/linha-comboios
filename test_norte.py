@@ -3,7 +3,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 from datetime import datetime
 import json
-from atualizar import parse, gather, CP, DATA, LISBON
+from atualizar import parse, gather, service_day, CP, DATA, LISBON
 
 DAY = "2026-12-23"
 NOW = datetime(2026,12,23,13,36,tzinfo=LISBON)
@@ -14,6 +14,40 @@ AP125 = dict(n="125",date=DAY,status="",nodes=[
 
 
 class TestNorte(TestCase):
+    def test_daily_cutover(self):
+        for day in ("2026-12-24", "2026-06-07", "2026-03-29", "2026-10-25"):
+            t = datetime.fromisoformat(day).replace(tzinfo=LISBON)
+            self.assertLess(service_day(t.replace(hour=4,minute=59)),day)
+            self.assertEqual(service_day(t.replace(hour=5)),day)
+            self.assertEqual(service_day(t.replace(hour=23,minute=59)),day)
+        self.assertEqual(service_day(datetime(2027,1,1,2,0,tzinfo=LISBON)), "2026-12-31")
+
+    def test_overnight(self):
+        journey = CP["529"]
+        nodes = [[s[0], idx < 2, s[1]] for idx,s in enumerate(journey["times"])]
+        raw = dict(n="529", date=DAY, status="", nodes=nodes)
+        midnight = datetime(2026,12,24,0,10,tzinfo=LISBON)
+        row = parse("529", DAY, raw, midnight)
+        self.assertEqual((row["k"],row["checked"],row["at"]), ("c","2026-12-24","00:10:00"))
+        self.assertEqual(parse("529",DAY,raw,midnight.replace(hour=2))["k"],"u")
+        self.assertEqual(parse("125",DAY,AP125,midnight)["k"],"u")
+
+    def test_schedule_preserves_complete_journeys(self):
+        rows = [dict(n=n,k="r") for n in CP]
+        rows[0] = dict(n=rows[0]["n"],k="d")
+        seen = []
+        def fetch(n):
+            seen.append(n)
+            if n in CP:
+                return dict(n=n,k="r")
+        old = dict(date=DAY,rows=rows)
+        updated = gather(DAY,old,fetch,scheduled=True)
+        self.assertEqual(len(updated["rows"]),len(CP))
+        self.assertEqual(set(seen).intersection(CP),{rows[0]["n"]})
+        seen.clear()
+        gather("2026-12-24",old,fetch,scheduled=True)
+        self.assertTrue(set(CP).issubset(seen))
+
     def test_schedule(self):
         for n,t in CP.items():
             nodes = [["Outra",False,"05:00"]]*t["offset"] + [[name,False,a] for name,a,d in t["times"]]
