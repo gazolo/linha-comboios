@@ -8,7 +8,7 @@ O painel acompanha as viagens todos os dias entre as **05h00 e as 02h00**, à ho
 
 O objetivo é iniciar uma recolha de 10 em 10 minutos. Cada ciclo prepara o seguinte antes de consultar a IP. O estado **Waiting** no [GitHub Actions](https://github.com/gazolo/linha-comboios/actions/workflows/atualizar.yml) indica que o próximo ciclo está a aguardar a hora indicada no título. O temporizador do ambiente `linha-norte-intervalo` tem de estar configurado para **9 minutos**. O relógio compensa os segundos restantes até à hora prevista para evitar que o tempo de recolha se acumule. Durante a pausa noturna o relógio continua a funcionar sem consultar a IP. Um agendamento independente verifica duas vezes por hora se é preciso reiniciá-lo.
 
-O GitHub pode atrasar as execuções. A hora da última consulta corresponde aos dados efetivamente recebidos. A publicação depende também do tempo de resposta da IP. O painel procura novas publicações de dois em dois minutos enquanto está visível e ao regressar ao separador. Mantém a tabela se o GitHub estiver inacessível.
+O GitHub pode atrasar as execuções. A hora de atualização é registada após cada recolha válida, mesmo se todos os comboios já tiverem chegado. A hora de consulta em cada ficha continua a indicar a última confirmação individual. A publicação depende também do tempo de resposta da IP. O painel procura novas publicações enquanto está visível e ao regressar ao separador. Perto dos 10 minutos, verifica o GitHub com maior frequência. A partir dos 15 minutos sem uma atualização válida, avisa que a recolha está atrasada durante o horário de serviço. Mantém a tabela se o GitHub estiver inacessível.
 
 ## Atualizar também a pedido
 
