@@ -1,27 +1,120 @@
 name: Atualizar Linha do Norte
+run-name: ${{ inputs.instante && format('Ciclo · {0}', inputs.instante) || (github.event_name == 'workflow_dispatch' && 'Atualização manual' || 'Verificar o temporizador') }}
+
 'on':
   workflow_dispatch:
+    inputs:
+      instante:
+        description: 'Uso interno do temporizador. Deixar vazio para atualizar já.'
+        required: false
+        type: string
+        default: ''
   push:
     branches: [main]
     paths:
       - '.github/workflows/atualizar.yml'
   schedule:
-    - cron: '*/10 0-1,5-23 * * *'
-      timezone: Europe/Lisbon
-    - cron: '0 2 * * *'
+    - cron: '7,37 * * * *'
       timezone: Europe/Lisbon
 
-permissions:
-  contents: write
-
-concurrency:
-  group: linha-norte
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
-  recolha:
-    if: github.ref == 'refs/heads/main'
+  relogio:
+    if: >-
+      github.repository == 'gazolo/linha-comboios' && github.ref == 'refs/heads/main' &&
+      github.event.repository.private == false &&
+      (github.event_name != 'workflow_dispatch' || inputs.instante != '')
     runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.instante && 'linha-norte-intervalo' || 'linha-norte-arranque' }}
+      deployment: false
+    concurrency:
+      group: linha-norte-relogio-${{ inputs.instante || 'inicio' }}
+      cancel-in-progress: false
+    permissions:
+      actions: write
+    timeout-minutes: 4
+    outputs:
+      recolher: ${{ steps.timer.outputs.recolher }}
+    steps:
+      - name: Preparar o próximo ciclo
+        id: timer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DUE: ${{ inputs.instante }}
+        shell: python
+        run: |
+          import json
+          import os
+          import subprocess
+          import time
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          lisbon = ZoneInfo("Europe/Lisbon")
+          path = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/atualizar.yml"
+          current = int(os.environ["GITHUB_RUN_ID"])
+          due = os.environ.get("DUE", "")
+          if due:
+              target = int(datetime.fromisoformat(due).timestamp())
+              delay = target - time.time()
+              if delay > 90:
+                  raise SystemExit("Verificar o temporizador de 9 minutos no GitHub.")
+              if delay < -600:
+                  print("Ciclo expirado. A verificação periódica assegura a recuperação.")
+                  raise SystemExit(0)
+              time.sleep(max(0, delay))
+
+          # Evitar uma segunda sequência em caso de recuperação, repetição ou edição.
+          recent = subprocess.check_output([
+              "gh", "api", path + "/runs?event=workflow_dispatch&branch=main&per_page=20"
+          ])
+          now = int(time.time())
+          for run in json.loads(recent)["workflow_runs"]:
+              if run["id"] == current or run["status"] == "completed":
+                  continue
+              if not run["display_title"].startswith("Ciclo "):
+                  continue
+              age = now - datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")).timestamp()
+              if age < 1140 and (not due or run["id"] > current):
+                  print("Já existe um ciclo ativo.", run["html_url"])
+                  raise SystemExit(0)
+
+          # O intervalo é contado desde o início previsto, sem somar o tempo da recolha.
+          base = max(target, now - 60) if due else now
+          local = datetime.fromtimestamp(now, lisbon)
+          minute = local.hour * 60 + local.minute
+          active = minute >= 300 or minute < 130
+          following = base + 600
+          if not active:
+              # Recuperar a fase das 05h00 durante a pausa noturna.
+              following -= min(40, following % 600)
+          stamp = datetime.fromtimestamp(following, lisbon).isoformat(sep=" ")
+          print("Próximo ciclo em Lisboa", stamp, flush=True)
+          if active:
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  print("recolher=true", file=out)
+          else:
+              print("Pausa noturna da recolha.")
+          payload = {"ref": "main", "inputs": {"instante": stamp}}
+          subprocess.run(["gh", "api", "-X", "POST", path + "/dispatches", "--input", "-"],
+                         input=json.dumps(payload), text=True, check=True)
+
+  recolha:
+    needs: relogio
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && !inputs.instante) ||
+      needs.relogio.outputs.recolher == 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: linha-norte-publicar
+      cancel-in-progress: false
+    env:
+      LINHA_AUTO: ${{ needs.relogio.outputs.recolher == 'true' && '1' || '0' }}
     timeout-minutes: 22
     steps:
       - uses: actions/checkout@v7
