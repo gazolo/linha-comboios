@@ -4,19 +4,21 @@
 
 ## Atualização diária
 
-O GitHub Actions agenda a recolha de 10 em 10 minutos, todos os dias, das **05h00 às 02h00** (inclusive), à hora de Lisboa. O relógio acompanha a hora de verão. A última execução é às 02h00. A partir da meia-noite, o painel ainda mostra os comboios do dia anterior, para acompanhar as viagens noturnas. O novo dia de serviço começa às 05h00. A primeira recolha desse dia volta a verificar toda a lista.
+O painel acompanha as viagens todos os dias entre as **05h00 e as 02h00**, à hora de Lisboa. Entre a meia-noite e as 05h00 mantém o dia de serviço anterior. A primeira recolha do novo dia verifica a lista completa. A partir daí, as recolhas automáticas preservam as chegadas confirmadas e verificam os restantes serviços.
 
-O GitHub pode atrasar ou saltar execuções nos períodos de maior procura. A recolha automática preserva as chegadas já confirmadas e consulta os restantes serviços. Se uma execução estiver em curso, a seguinte aguarda. A hora da última consulta é a dos dados, independentemente da hora a que se abre a página.
+O objetivo é iniciar uma recolha de 10 em 10 minutos. Cada ciclo prepara o seguinte antes de consultar a IP. O estado **Waiting** no [GitHub Actions](https://github.com/gazolo/linha-comboios/actions/workflows/atualizar.yml) indica que o próximo ciclo está a aguardar a hora indicada no título. O temporizador do ambiente `linha-norte-intervalo` tem de estar configurado para **9 minutos**. O relógio compensa os segundos restantes até à hora prevista para evitar que o tempo de recolha se acumule. Durante a pausa noturna o relógio continua a funcionar sem consultar a IP. Um agendamento independente verifica duas vezes por hora se é preciso reiniciá-lo.
 
-O painel procura novas publicações enquanto está visível e ao regressar ao separador. Mantém a tabela se o GitHub estiver inacessível. As atualizações funcionam sem uma sessão de ChatGPT e sem a página aberta.
+O GitHub pode atrasar as execuções. A hora da última consulta corresponde aos dados efetivamente recebidos. A publicação depende também do tempo de resposta da IP. O painel procura novas publicações de dois em dois minutos enquanto está visível e ao regressar ao separador. Mantém a tabela se o GitHub estiver inacessível.
 
 ## Atualizar também a pedido
 
 1. Abrir **Actions → Atualizar Linha do Norte → Run workflow** no GitHub.
-2. Escolher **main**, iniciar a execução e aguardar a conclusão.
-3. No painel, carregar em **Atualizar**. O botão consulta o último ficheiro publicado no GitHub. O endereço público pode demorar alguns minutos a refletir uma alteração.
+2. Escolher **main**, deixar o campo do temporizador vazio e iniciar a execução.
+3. Após a publicação, carregar em **Atualizar** no painel para ler o último ficheiro do GitHub.
 
-A recolha manual requer permissão de escrita no repositório e volta a consultar todos os números. O workflow usa o token temporário do GitHub para publicar exclusivamente `dados.json`. Não requer uma chave pessoal, chamadas a modelos, uma conversa ou uma tarefa no ChatGPT.
+A recolha manual requer permissão de escrita no repositório, verifica todos os números e não altera o temporizador. Para parar a sequência, desativar o workflow e cancelar o ciclo em espera. Para a retomar, reativar o workflow e aguardar a verificação de recuperação.
+
+O relógio usa o token temporário do GitHub para pedir a execução seguinte. A recolha tem permissões separadas para publicar `dados.json`. Não requer uma chave pessoal, chamadas a modelos, uma conversa ou uma tarefa no ChatGPT. A sequência automática fica limitada a este repositório público.
 
 ## Fontes e limites
 
