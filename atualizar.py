@@ -1,0 +1,177 @@
+"""Recolha manual do painel público da IP, apenas para a Linha do Norte."""
+import json
+import os
+import re
+import time
+import unicodedata
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from playwright.sync_api import sync_playwright, Error as BrowserError
+
+LISBON = ZoneInfo("Europe/Lisbon")
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "dados.json"
+CP = json.loads((ROOT / "horarios.json").read_text(encoding="utf-8"))
+NUMBERS = sorted(set(CP) | {"522", "525", "526", "527"})
+IP = "https://servicos.infraestruturasdeportugal.pt/pt-pt/horarios"
+READ = r"""() => ({
+    n: document.querySelector('span.nComboioNumero')?.innerText.trim(),
+    date: document.body.innerText.match(/Data:\s*(\d{4}-\d\d-\d\d)/)?.[1],
+    status: document.querySelector('.nComboioSituacaoComboio')?.innerText.trim(),
+    nodes: Array.from(document.querySelectorAll('.nodesPassagemComboio .nomeEstacao'), el =>
+        [el.innerText.trim(), el.nextElementSibling?.classList.contains('passou-true'),
+        el.nextElementSibling?.nextElementSibling?.innerText.trim()])})"""
+
+
+def flat(txt):
+    return "".join(c for c in unicodedata.normalize("NFD", txt.lower())
+                   if not unicodedata.combining(c))
+
+
+def key(txt):
+    return re.sub("[^a-z]", "", flat(txt))
+
+
+NAMES = {key(s[0]): s[0] for entry in CP.values() for s in entry["times"]}
+NAMES.update({"lisboaapolonia": "Lisboa Santa Apolónia", "lisboastapolonia": "Lisboa Santa Apolónia",
+              "lisboastaapolonia": "Lisboa Santa Apolónia", "vilafrdexira": "Vila Franca de Xira",
+              "vilafranca": "Vila Franca de Xira", "vfxira": "Vila Franca de Xira",
+              "fatima": "Chão de Maçãs - Fátima", "alfarelos": "Granja do Ulmeiro - Alfarelos",
+              "gaiadevesas": "Vila Nova de Gaia - Devesas", "vngaiadevesas": "Vila Nova de Gaia - Devesas",
+              "campanha": "Porto Campanhã"})
+
+
+def parse(n, day, raw, moment):
+    if raw.get("n") != n or raw.get("date") != day or not isinstance(raw.get("status"), str):
+        raise ValueError("Número, data ou campo de situação inválido")
+    status = flat(raw["status"])
+    cancelled = bool(re.search("suprim|supress|cancelad", status))
+    nodes = raw.get("nodes", [])
+    ref = CP.get(n)
+    if cancelled and not nodes and ref:
+        return dict(n=n, k="s", delay="", at=moment.strftime("%H:%M:%S"),
+                    partial=bool(re.search("parcial|entre ", status)),
+                    longer=len(ref["times"]) < ref["length"],
+                    stops=[[a if i == len(ref["times"])-1 else b, name, False]
+                           for i, (name,a,b) in enumerate(ref["times"])])
+    if not nodes or any(not isinstance(p, bool) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", t or "")
+                        for name,p,t in nodes):
+        raise ValueError("Paragens incompletas")
+    names = [NAMES.get(key(x[0])) for x in nodes]
+    a = names.index("Porto Campanhã")
+    b = names.index("Lisboa Santa Apolónia" if "Lisboa Santa Apolónia" in names else "Lisboa Oriente")
+    i,j = sorted([a,b])
+    if None in names[i:j+1] or "Coimbra-B" not in names[i:j+1] or "Lisboa Oriente" not in names[i:j+1]:
+        raise ValueError("Percurso diferente da Linha do Norte")
+    use_cp = bool(ref and [(s[0],s[1]) for s in ref["times"]] ==
+                  [(names[p], nodes[p][2]) for p in range(i,j+1)])
+    delay = re.search(r"atraso\s*(?:de|:)?\s*(\d{1,4})\s*min", status)
+    start, end = nodes[0][2], nodes[-1][2]
+    tm = moment.strftime("%H:%M")
+    passed = max((p for p,x in enumerate(nodes) if x[1]), default=-1)
+    if cancelled:
+        k = "s"
+    elif status.startswith(("realizad", "concluid", "chegou")) or passed == len(nodes)-1:
+        k = "r"
+        passed = len(nodes)-1
+    elif delay and int(delay[1]) > 0:
+        k = "d"
+    elif re.search("circula|em curso|em marcha|em transito", status):
+        k = "c"
+    elif passed >= 0 and (tm < end or end < start):
+        k = "c"
+    elif passed < 0 and (status.startswith(("programad","previst")) or (not status and tm < start)):
+        k = "p"
+    else:
+        k = "u"
+    stops = []
+    prev = -1
+    for p in range(i,j+1):
+        hhmm = ref["times"][p-i][2] if use_cp and p < j else nodes[p][2]
+        minutes = int(hhmm[:2])*60 + int(hhmm[3:])
+        if minutes < prev:
+            minutes += 1440
+        if minutes <= prev or (p > i and minutes-first >= 480):
+            raise ValueError("Horário incoerente")
+        if p == i:
+            first = minutes
+        prev = minutes
+        stops.append([hhmm,names[p],p <= passed])
+    return dict(n=n, k=k, at=moment.strftime("%H:%M:%S"), stops=stops, longer=i>0 or j+1<len(nodes),
+                delay=str(int(delay[1])) if k=="d" else "", reference=not use_cp,
+                partial=cancelled and bool(re.search("parcial|entre ", status)))
+
+
+def scrape(page, n, day):
+    response = page.goto(f"{IP}?nComboio={n}&data={day}", wait_until="domcontentloaded", timeout=25000)
+    if response and response.status in (403,429):
+        raise SystemExit(f"Consulta recusada pela IP (HTTP {response.status}). Dados anteriores preservados.")
+    if not response or not response.ok:
+        raise ValueError("Página indisponível")
+    page.wait_for_function(r"""num => {
+       const el = document.querySelector('span.nComboioNumero')
+       const ok = el && el.innerText.trim() === num && el.getClientRects().length
+       return !!(ok || /não existem resultados para a pesquisa/i.test(document.body.innerText))
+    }""", arg=n, timeout=16000)
+    data = page.evaluate(READ)
+    if not data.get("n") and re.search("não existem resultados para a pesquisa",
+                                      page.locator("body").inner_text(), re.I):
+        return None
+    now = datetime.now(LISBON)
+    if now.date().isoformat() != day:
+        raise SystemExit("Mudou o dia em Lisboa. Repete a atualização.")
+    return parse(n, day, data, now)
+
+
+def gather(day, old, collect):
+    previous = {r["n"]:r for r in old["rows"]} if old.get("date")==day else {}
+    rows, failed, fresh = [], [], 0
+    for n in NUMBERS:
+        prior = previous.get(n)
+        try:
+            row = collect(n)
+            if not row:
+                if prior:
+                    raise ValueError("Sem resposta para serviço anteriormente identificado")
+                continue
+            if prior and prior["k"]=="r" and row["k"] not in ("r","s"):
+                raise ValueError("A IP já tinha confirmado a chegada")
+            fresh += 1
+            rows.append(row)
+        except (ValueError, BrowserError, TypeError, IndexError, KeyError) as err:
+            print(f"::warning::Comboio {n} sem confirmação ({type(err).__name__})")
+            failed.append(n)
+            if prior:
+                rows.append(prior)
+            if len(failed)>=5 and not fresh:
+                break
+    if fresh < 15:
+        raise SystemExit("Consulta insuficiente. Registo anterior preservado.")
+    return dict(rev=1,date=day,rows=rows,failed=failed)
+
+
+def main():
+    day = datetime.now(LISBON).date().isoformat()
+    old = json.loads(DATA.read_text(encoding="utf-8")) if DATA.exists() else {}
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page(locale="pt-PT", timezone_id="Europe/Lisbon")
+        def collect(n):
+            time.sleep(0.65)
+            return scrape(page,n,day)
+        payload = gather(day,old,collect)
+        browser.close()
+    tmp = DATA.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload,ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8")
+    tmp.replace(DATA)
+    summary = (f"### Linha do Norte · {day}\n\n{len(payload['rows'])} serviços na tabela. "
+               f"Consultas sem confirmação — {', '.join(payload['failed']) or 'nenhuma'}.\n")
+    print(summary)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+            out.write(summary)
+
+
+if __name__ == "__main__":
+    main()
