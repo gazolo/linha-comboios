@@ -10,11 +10,13 @@ O painel acompanha as viagens todos os dias entre as **05h00 e as 02h00**, à ho
 
 Abrir [Actions → Frequência de atualização](https://github.com/gazolo/linha-comboios/actions/workflows/frequencia.yml), escolher **Run workflow**, manter **main**, selecionar o modo e confirmar. A escolha fica guardada em `dados.json` até à próxima alteração.
 
-- **10 minutos** (inicial) mantém a sequência com o temporizador de 9 minutos no ambiente `linha-norte-intervalo`. Uma verificação aos minutos 07 e 37 recupera a sequência se necessário.
-- **60 minutos** faz uma recolha ao ativar durante o período de serviço e depois ao minuto 07 de cada hora de serviço.
+- **10 minutos** consulta os comboios a cada ciclo do temporizador.
+- **60 minutos** consulta os comboios de hora a hora. O GitHub verifica o relógio de 10 em 10 minutos, mas salta a recolha nos ciclos intermédios. Uma mudança de frequência é aplicada até ao próximo ciclo ativo.
 - **Parado** suspende as consultas automáticas à IP. As verificações do agendamento continuam a arrancar para ler o modo e terminam sem recolher. Uma consulta já iniciada pode terminar. A tabela continua disponível.
 
-O GitHub pode atrasar as execuções. A hora de verificação só muda após uma recolha válida. O site sinaliza atrasos de pelo menos cinco minutos sobre o intervalo escolhido.
+Nos dois modos ativos, cada ciclo prepara o seguinte com o temporizador de 9 minutos no ambiente `linha-norte-intervalo` e ajusta os segundos restantes. As verificações aos minutos 07 e 37 reiniciam a sequência se estiver interrompida. O GitHub pode atrasar as execuções.
+
+O intervalo é contado desde o início da última recolha automática publicada (`cycle_at`, em segundos Unix). Se uma recolha falhar, o relógio volta a tentar no ciclo seguinte. O novo dia de serviço tem prioridade sobre o intervalo. A hora de verificação só muda após uma recolha válida. O site sinaliza atrasos de pelo menos cinco minutos sobre o intervalo escolhido.
 
 ## Atualizar também a pedido
 
