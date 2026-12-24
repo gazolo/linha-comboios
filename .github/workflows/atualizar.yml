@@ -1,5 +1,5 @@
 name: Atualizar Linha do Norte
-run-name: ${{ inputs.instante && format('Ciclo · {0}', inputs.instante) || (github.event_name == 'workflow_dispatch' && 'Atualização manual' || 'Verificar o temporizador') }}
+run-name: ${{ inputs.instante && format('Ciclo · {0}', inputs.instante) || (github.event_name == 'workflow_dispatch' && 'Atualização manual' || 'Verificar a atualização') }}
 
 'on':
   workflow_dispatch:
@@ -18,10 +18,7 @@ run-name: ${{ inputs.instante && format('Ciclo · {0}', inputs.instante) || (git
     paths:
       - '.github/workflows/atualizar.yml'
   schedule:
-    - cron: '7 * * * *'
-      timezone: Europe/Lisbon
-    - cron: '37 * * * *'
-      timezone: Europe/Lisbon
+    - cron: '3,13,23,33,43,53 * * * *'
 
 permissions: {}
 
@@ -39,106 +36,116 @@ jobs:
     concurrency:
       group: linha-norte-relogio-${{ inputs.instante || 'inicio' }}
       cancel-in-progress: false
-    permissions:
+    permissions: &clock_permissions
       contents: read
       actions: write
-    timeout-minutes: 4
-    outputs:
+    timeout-minutes: 5
+    outputs: &clock_outputs
       recolher: ${{ steps.timer.outputs.recolher }}
       inicio: ${{ steps.timer.outputs.inicio }}
-    steps:
-      - name: Preparar o próximo ciclo
+      versao: ${{ steps.timer.outputs.versao }}
+    steps: &clock_steps
+      - name: Verificar a última publicação e programar o próximo ciclo
         id: timer
         env:
           GH_TOKEN: ${{ github.token }}
           DUE: ${{ inputs.instante }}
         shell: python
         run: |
-          import json
-          import os
-          import subprocess
-          import time
+          import base64, json, os, subprocess, time
           from datetime import datetime
           from zoneinfo import ZoneInfo
 
-          lisbon = ZoneInfo("Europe/Lisbon")
-          path = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/atualizar.yml"
+          tz = ZoneInfo("Europe/Lisbon")
+          repo = "repos/" + os.environ["GITHUB_REPOSITORY"]
+          path = repo + "/actions/workflows/atualizar.yml"
           current = int(os.environ["GITHUB_RUN_ID"])
           due = os.environ.get("DUE", "")
-          if due:
-              target = int(datetime.fromisoformat(due).timestamp())
-              delay = target - time.time()
-              if delay > 90:
-                  raise SystemExit("Verificar o temporizador de 9 minutos no GitHub.")
-              if delay < -600:
-                  print("Ciclo expirado. A verificação periódica assegura a recuperação.")
-                  raise SystemExit(0)
-              time.sleep(max(0, delay))
+          target = int(datetime.fromisoformat(due).timestamp()) if due else 0
+          delay = target - time.time()
+          if delay > 90:
+              raise SystemExit("Verificar o temporizador de 9 minutos no GitHub.")
+          if delay > 0:
+              time.sleep(delay)
 
-          feed = json.loads(subprocess.check_output([
-              "gh","api","-H","Accept: application/vnd.github.raw+json",
-              f"repos/{os.environ['GITHUB_REPOSITORY']}/contents/dados.json?ref=main"
-          ]))
+          def read(url):
+              for attempt in range(3):
+                  try:
+                      return json.loads(subprocess.check_output(["gh","api",url], timeout=20))
+                  except (subprocess.SubprocessError, ValueError):
+                      if attempt == 2:
+                          raise
+                      time.sleep(3 * (attempt+1))
+
+          item = read(repo + "/contents/dados.json?ref=main")
+          feed = json.loads(base64.b64decode(item["content"]))
           mode = feed.get("interval", 10)
           if mode == 0:
               print("Parado. Sem recolha automática.")
               raise SystemExit(0)
           if mode not in (10, 60):
-              raise SystemExit("Frequência inválida")
-
-          # Evitar uma segunda sequência em caso de recuperação, repetição ou edição.
-          recent = subprocess.check_output([
-              "gh", "api", path + "/runs?event=workflow_dispatch&branch=main&per_page=20"
-          ])
+              raise SystemExit("Frequência inválida.")
           now = int(time.time())
-          for run in json.loads(recent)["workflow_runs"]:
-              if run["id"] == current or run["status"] == "completed":
-                  continue
-              if not run["display_title"].startswith("Ciclo "):
-                  continue
-              age = now - datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")).timestamp()
-              if age < 1140 and (not due or run["id"] > current):
-                  print("Já existe um ciclo ativo.", run["html_url"])
-                  raise SystemExit(0)
-
-          # O intervalo é contado desde o início previsto, sem somar o tempo da recolha.
-          base = max(target, now - 60) if due else now
-          local = datetime.fromtimestamp(now, lisbon)
-          minute = local.hour * 60 + local.minute
-          active = minute >= 300 or minute < 130
-          following = base + 600
-          if not active:
-              # Recuperar a fase das 05h00 durante a pausa noturna.
-              following -= min(40, following % 600)
-          stamp = datetime.fromtimestamp(following, lisbon).isoformat(sep=" ")
-          print("Próximo ciclo em Lisboa", stamp, flush=True)
-          # Só uma publicação bem-sucedida avança o relógio da recolha.
-          # O tempo gasto a consultar a IP não é somado ao intervalo.
+          local = datetime.fromtimestamp(now, tz)
+          active = local.hour >= 5 or local.hour * 60 + local.minute < 130
           previous = int(feed.get("cycle_at", 0))
           changed = feed.get("mode_at", 0) > previous * 1000
           new_day = local.hour >= 5 and feed.get("date") != local.date().isoformat()
-          next_collection = previous + mode * 60
-          if not active:
-              print("Pausa noturna da recolha.")
-          elif mode == 10 or changed or new_day or not previous or base >= next_collection:
+          # Não acumular os segundos de arranque do executor nem repetir ciclos antigos.
+          base = max(target, now - 60) if due else now
+          threshold = previous + mode * 60
+          needed = changed or new_day or not previous or base >= threshold
+          # A verificação independente também pode recolher se o relógio estiver preso.
+          if active and needed and (due or changed or new_day or now >= threshold + 90
+                                    or os.environ["GITHUB_EVENT_NAME"] != "schedule"):
               with open(os.environ["GITHUB_OUTPUT"], "a") as out:
                   print("recolher=true", file=out)
                   print(f"inicio={base}", file=out)
+                  print("versao=" + item["sha"], file=out)
               print(f"Recolha autorizada no modo de {mode} minutos.")
+          elif not active:
+              print("Pausa noturna.")
           else:
-              expected = datetime.fromtimestamp(next_collection, lisbon)
-              print("A aguardar a próxima recolha", expected.isoformat(sep=" "))
-          # Mesmo sem recolha, manter o temporizador de ambos os modos ativos.
+              print("Intervalo protegido. Último ciclo:", previous)
+
+          # Uma falha da API do temporizador não deve impedir a recolha já decidida.
+          recent = read(path + "/runs?event=workflow_dispatch&branch=main&per_page=20")
+          for run in recent["workflow_runs"]:
+              if run["id"] == current or run["status"] == "completed":
+                  continue
+              if not run["display_title"].startswith("Ciclo · "):
+                  continue
+              created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+              if now - created.timestamp() < 720 and (not due or run["id"] > current):
+                  print("Temporizador ativo.", run["html_url"])
+                  raise SystemExit(0)
+          following = base + 600
+          if not active:
+              following -= min(40, following % 600)
+          stamp = datetime.fromtimestamp(following, tz).isoformat(sep=" ")
           payload = {"ref": "main", "inputs": {"instante": stamp}}
-          subprocess.run(["gh", "api", "-X", "POST", path + "/dispatches", "--input", "-"],
-                         input=json.dumps(payload), text=True, check=True)
+          print("Próximo ciclo em Lisboa", stamp, flush=True)
+          subprocess.run(["gh","api","-X","POST",path+"/dispatches","--input","-"],
+                         input=json.dumps(payload), text=True, timeout=30, check=True)
+
+  # Se o GitHub falhar antes de atribuir um executor ao relógio, repetir sem
+  # passar pelo ambiente de espera. A repetição é limitada a uma por execução.
+  recuperar:
+    needs: relogio
+    if: ${{ failure() && !cancelled() && needs.relogio.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: *clock_permissions
+    outputs: *clock_outputs
+    steps: *clock_steps
 
   recolha:
-    needs: relogio
+    needs: [relogio, recuperar]
     if: >-
-      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      always() && !cancelled() && github.repository == 'gazolo/linha-comboios' &&
+      github.ref == 'refs/heads/main' &&
       ((github.event_name == 'workflow_dispatch' && !inputs.instante) ||
-      needs.relogio.outputs.recolher == 'true')
+      needs.relogio.outputs.recolher == 'true' || needs.recuperar.outputs.recolher == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -146,18 +153,20 @@ jobs:
       group: linha-norte-publicar
       cancel-in-progress: false
     env:
-      LINHA_CICLO: ${{ needs.relogio.outputs.inicio }}
-      LINHA_AUTO: ${{ needs.relogio.outputs.recolher == 'true' && '1' || '0' }}
+      LINHA_CICLO: ${{ needs.recuperar.outputs.inicio || needs.relogio.outputs.inicio }}
+      LINHA_VERSAO: ${{ needs.recuperar.outputs.versao || needs.relogio.outputs.versao }}
+      LINHA_AUTO: ${{ github.event_name == 'workflow_dispatch' && !inputs.instante && '0' || '1' }}
     timeout-minutes: 22
     steps:
       - uses: actions/checkout@v7
         with:
           ref: main
           persist-credentials: false
-      - name: Confirmar o modo antes da consulta
+      - name: Confirmar o modo e evitar uma recolha duplicada
         id: check
         run: |
-          if [ "$LINHA_AUTO" = 1 ] && [ "$(jq '.interval // 10' dados.json)" = 0 ]; then
+          if [ "$LINHA_AUTO" = 1 ] && { [ "$(jq '.interval // 10' dados.json)" = 0 ] || [ "$(git rev-parse HEAD:dados.json)" != "$LINHA_VERSAO" ]; }; then
+            echo "Já existe outra publicação ou configuração. Consulta dispensada."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Preparar o navegador
