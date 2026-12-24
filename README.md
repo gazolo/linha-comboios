@@ -14,7 +14,11 @@ Abrir [Actions → Frequência de atualização](https://github.com/gazolo/linha
 - **60 minutos** consulta os comboios de hora a hora. O GitHub verifica o relógio de 10 em 10 minutos, mas salta a recolha nos ciclos intermédios. Uma mudança de frequência é aplicada até ao próximo ciclo ativo.
 - **Parado** suspende as consultas automáticas à IP. As verificações do agendamento continuam a arrancar para ler o modo e terminam sem recolher. Uma consulta já iniciada pode terminar. A tabela continua disponível.
 
-Nos dois modos ativos, cada ciclo prepara o seguinte com o temporizador de 9 minutos no ambiente `linha-norte-intervalo` e ajusta os segundos restantes. As verificações aos minutos 07 e 37 reiniciam a sequência se estiver interrompida. O GitHub pode atrasar as execuções.
+Nos dois modos ativos, o GitHub prepara um ciclo de 10 minutos com o temporizador de 9 minutos no ambiente `linha-norte-intervalo` e ajusta os segundos restantes. Se o relógio falhar, o processo `recuperar` repete a verificação uma vez sem depender desse ambiente. Quando o relógio funciona, é normal ver `recuperar` como ignorado.
+
+Em paralelo, o agendamento dos minutos 03, 13, 23, 33, 43 e 53 verifica o ficheiro por iniciativa própria. Pode recolher dados em atraso mesmo se existir um temporizador pendente. Se não detetar um ciclo recente, volta a iniciar a sequência. Uma verificação pode terminar sem consulta quando o intervalo ainda não passou. O GitHub pode atrasar ou omitir execuções agendadas. A hora no painel é uma previsão do início da recolha e a publicação ocorre alguns minutos depois.
+
+Apenas uma recolha de cada vez pode publicar. Se os dados ou a frequência mudarem enquanto outra execução está em fila, o processo verifica a versão antes de abrir o navegador e novamente antes de gravar.
 
 O intervalo é contado desde o início da última recolha automática publicada (`cycle_at`, em segundos Unix). Se uma recolha falhar, o relógio volta a tentar no ciclo seguinte. O novo dia de serviço tem prioridade sobre o intervalo. A hora de verificação só muda após uma recolha válida. O site sinaliza atrasos de pelo menos cinco minutos sobre o intervalo escolhido.
 
