@@ -45,12 +45,12 @@ jobs:
     timeout-minutes: 4
     outputs:
       recolher: ${{ steps.timer.outputs.recolher }}
+      inicio: ${{ steps.timer.outputs.inicio }}
     steps:
       - name: Preparar o próximo ciclo
         id: timer
         env:
           GH_TOKEN: ${{ github.token }}
-          CRON: ${{ github.event.schedule }}
           DUE: ${{ inputs.instante }}
         shell: python
         run: |
@@ -83,15 +83,7 @@ jobs:
           if mode == 0:
               print("Parado. Sem recolha automática.")
               raise SystemExit(0)
-          if mode == 60:
-              # Ignorar o ciclo curto em espera e a verificação de recuperação.
-              if not due and os.environ.get("CRON", "") in ("", "7 * * * *"):
-                  local = datetime.now(lisbon)
-                  if local.hour >= 5 or local.hour < 2 or (local.hour == 2 and local.minute < 10):
-                      with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-                          print("recolher=true", file=out)
-              raise SystemExit(0)
-          if mode != 10:
+          if mode not in (10, 60):
               raise SystemExit("Frequência inválida")
 
           # Evitar uma segunda sequência em caso de recuperação, repetição ou edição.
@@ -120,11 +112,23 @@ jobs:
               following -= min(40, following % 600)
           stamp = datetime.fromtimestamp(following, lisbon).isoformat(sep=" ")
           print("Próximo ciclo em Lisboa", stamp, flush=True)
-          if active:
+          # Só uma publicação bem-sucedida avança o relógio da recolha.
+          # O tempo gasto a consultar a IP não é somado ao intervalo.
+          previous = int(feed.get("cycle_at", 0))
+          changed = feed.get("mode_at", 0) > previous * 1000
+          new_day = local.hour >= 5 and feed.get("date") != local.date().isoformat()
+          next_collection = previous + mode * 60
+          if not active:
+              print("Pausa noturna da recolha.")
+          elif mode == 10 or changed or new_day or not previous or base >= next_collection:
               with open(os.environ["GITHUB_OUTPUT"], "a") as out:
                   print("recolher=true", file=out)
+                  print(f"inicio={base}", file=out)
+              print(f"Recolha autorizada no modo de {mode} minutos.")
           else:
-              print("Pausa noturna da recolha.")
+              expected = datetime.fromtimestamp(next_collection, lisbon)
+              print("A aguardar a próxima recolha", expected.isoformat(sep=" "))
+          # Mesmo sem recolha, manter o temporizador de ambos os modos ativos.
           payload = {"ref": "main", "inputs": {"instante": stamp}}
           subprocess.run(["gh", "api", "-X", "POST", path + "/dispatches", "--input", "-"],
                          input=json.dumps(payload), text=True, check=True)
@@ -142,6 +146,7 @@ jobs:
       group: linha-norte-publicar
       cancel-in-progress: false
     env:
+      LINHA_CICLO: ${{ needs.relogio.outputs.inicio }}
       LINHA_AUTO: ${{ needs.relogio.outputs.recolher == 'true' && '1' || '0' }}
     timeout-minutes: 22
     steps:
