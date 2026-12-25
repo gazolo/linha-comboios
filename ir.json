@@ -1,0 +1,101 @@
+{
+  "820": [
+    ["Porto Campanhã","19:46","19:46"],
+    ["Vila Nova de Gaia - Devesas","19:51","19:51"],
+    ["Espinho","20:01","20:01"],
+    ["Esmoriz","20:06","20:06"],
+    ["Ovar","20:23","20:23"],
+    ["Estarreja","20:32","20:32"],
+    ["Aveiro","20:41","20:42"],
+    ["Pampilhosa","21:08","21:08"],
+    ["Coimbra-B","21:19","21:20"],
+    ["Granja do Ulmeiro - Alfarelos","21:33","21:33"],
+    ["Pombal","21:52","21:52"],
+    ["Entroncamento","22:31","22:32"],
+    ["Santarém","22:53","22:53"],
+    ["Vila Franca de Xira","23:26","23:26"],
+    ["Lisboa Oriente","23:42","23:42"],
+    ["Lisboa Santa Apolónia","23:50","23:50"]
+  ],
+  "821": [
+    ["Entroncamento","14:08","14:08"],
+    ["Chão de Maçãs - Fátima","14:24","14:24"],
+    ["Caxarias","14:31","14:31"],
+    ["Pombal","14:51","14:51"],
+    ["Granja do Ulmeiro - Alfarelos","15:09","15:09"],
+    ["Coimbra-B","15:23","15:25"],
+    ["Pampilhosa","15:36","15:36"],
+    ["Mealhada","15:42","15:42"],
+    ["Mogofores","15:50","15:50"],
+    ["Oliveira do Bairro","15:56","15:56"],
+    ["Aveiro","16:08","16:09"],
+    ["Estarreja","16:25","16:25"],
+    ["Ovar","16:34","16:34"],
+    ["Esmoriz","16:43","16:43"],
+    ["Espinho","16:49","16:49"],
+    ["Vila Nova de Gaia - Devesas","17:06","17:06"],
+    ["Porto Campanhã","17:11","17:11"]
+  ],
+  "830": [
+    ["Nine","19:38","19:39"],
+    ["Famalicão","19:45","19:45"],
+    ["Trofa","19:52","19:52"],
+    ["Ermesinde","20:02","20:02"],
+    ["Porto Campanhã","20:13","20:22"],
+    ["Vila Nova de Gaia - Devesas","20:27","20:27"],
+    ["Espinho","20:38","20:38"],
+    ["Ovar","20:58","20:58"],
+    ["Estarreja","21:06","21:06"],
+    ["Aveiro","21:13","21:17"],
+    ["Mealhada","21:34","21:34"],
+    ["Pampilhosa","21:46","21:46"],
+    ["Coimbra-B","22:00","22:01"],
+    ["Granja do Ulmeiro - Alfarelos","22:12","22:12"]
+  ],
+  "831": [
+    ["Granja do Ulmeiro - Alfarelos","07:08","07:08"],
+    ["Coimbra-B","07:22","07:27"],
+    ["Pampilhosa","07:38","07:38"],
+    ["Mealhada","07:43","07:43"],
+    ["Aveiro","08:01","08:02"],
+    ["Estarreja","08:10","08:10"],
+    ["Ovar","08:18","08:18"],
+    ["Espinho","08:32","08:32"],
+    ["Vila Nova de Gaia - Devesas","08:51","08:51"],
+    ["Porto Campanhã","08:55","08:56"],
+    ["Ermesinde","09:07","09:07"],
+    ["Trofa","09:19","09:19"],
+    ["Famalicão","09:27","09:27"],
+    ["Nine","09:33","09:35"]
+  ],
+  "930": [
+    ["Entroncamento","06:24","06:25"],
+    ["Santarém","06:46","06:46"],
+    ["Vila Franca de Xira","07:17","07:17"],
+    ["Lisboa Oriente","07:34","07:34"],
+    ["Lisboa Santa Apolónia","07:41","07:41"]
+  ],
+  "931": [
+    ["Lisboa Santa Apolónia","17:15","17:15"],
+    ["Lisboa Oriente","17:23","17:23"],
+    ["Vila Franca de Xira","17:39","17:39"],
+    ["Santarém","18:07","18:07"],
+    ["Entroncamento","18:28","18:35"]
+  ],
+  "932": [
+    ["Entroncamento","07:10","07:10"],
+    ["Santarém","07:32","07:32"],
+    ["Reguengo - Vale da Pedra","07:46","07:46"],
+    ["Vila Franca de Xira","08:02","08:02"],
+    ["Lisboa Oriente","08:19","08:19"],
+    ["Lisboa Santa Apolónia","08:28","08:28"]
+  ],
+  "933": [
+    ["Lisboa Santa Apolónia","18:15","18:15"],
+    ["Lisboa Oriente","18:23","18:23"],
+    ["Vila Franca de Xira","18:38","18:38"],
+    ["Reguengo - Vale da Pedra","18:53","18:53"],
+    ["Santarém","19:08","19:08"],
+    ["Entroncamento","19:29","19:35"]
+  ]
+}

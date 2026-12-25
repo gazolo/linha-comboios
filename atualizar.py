@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "dados.json"
 CP = json.loads((ROOT / "horarios.json").read_text(encoding="utf-8"))
 BRAGA = json.loads((ROOT / "braga.json").read_text(encoding="utf-8"))
-NUMBERS = sorted(set(CP) | {"522", "525", "526", "527"})
+IR = json.loads((ROOT / "ir.json").read_text(encoding="utf-8"))
+NUMBERS = sorted(set(CP) | set(IR) | {"522", "525", "526", "527"})
 IP = "https://servicos.infraestruturasdeportugal.pt/pt-pt/horarios"
 READ = r"""() => ({
     n: document.querySelector('span.nComboioNumero')?.innerText.trim(),
@@ -40,7 +41,11 @@ def key(txt):
 
 
 NAMES = {key(s[0]): s[0] for entry in CP.values() for s in entry["times"]}
-NAMES.update({"braga": "Braga", "nine": "Nine", "famalicao": "Famalicão",
+NAMES.update({key(s): s for route in IR.values() for s, _, _ in route})
+NAMES.update({"reguengo": "Reguengo - Vale da Pedra", "reguengovpedra": "Reguengo - Vale da Pedra",
+              "olivbairro": "Oliveira do Bairro", "oliveirabairro": "Oliveira do Bairro",
+              "chaodemacas": "Chão de Maçãs - Fátima", "granjadoulmeiro": "Granja do Ulmeiro - Alfarelos",
+              "alfarelosgranjadoulmeiro": "Granja do Ulmeiro - Alfarelos", "braga": "Braga", "nine": "Nine", "famalicao": "Famalicão",
               "vilanovadefamalicao": "Famalicão", "vnfamalicao": "Famalicão", "lisboaapolonia": "Lisboa Santa Apolónia", "lisboastapolonia": "Lisboa Santa Apolónia",
               "lisboastaapolonia": "Lisboa Santa Apolónia", "vilafrdexira": "Vila Franca de Xira",
               "vilafranca": "Vila Franca de Xira", "vfxira": "Vila Franca de Xira",
@@ -71,6 +76,17 @@ def extend_braga(n, ref, stops, nodes=None, names=None, passed=-1):
     return stops + more
 
 
+def ir_matches(times, nodes):
+    # A IP pode indicar a chegada onde a CP só publica a partida.
+    def minutes(t):
+        return int(t[:2])*60 + int(t[3:])
+    for (_, arrival, departure), (_, _, stamp) in zip(times, nodes, strict=True):
+        if stamp not in (arrival, departure) and not (
+                arrival == departure and 0 < minutes(departure)-minutes(stamp) <= 2):
+            return False
+    return True
+
+
 def parse(n, day, raw, moment):
     if raw.get("n") != n or raw.get("date") != day or not isinstance(raw.get("status"), str):
         raise ValueError("Número, data ou campo de situação inválido")
@@ -78,6 +94,8 @@ def parse(n, day, raw, moment):
     cancelled = bool(re.search("suprim|supress|cancelad", status))
     nodes = raw.get("nodes", [])
     ref = CP.get(n)
+    if n in IR:
+        ref = dict(times=IR[n], length=len(IR[n]) + int(n not in ("820", "821")))
     if cancelled and not nodes and ref:
         return dict(n=n, k="s", delay="", at=moment.strftime("%H:%M:%S"), checked=moment.date().isoformat(),
                     partial=bool(re.search("parcial|entre ", status)),
@@ -88,13 +106,21 @@ def parse(n, day, raw, moment):
                         for name,p,t in nodes):
         raise ValueError("Paragens incompletas")
     names = [NAMES.get(key(x[0])) for x in nodes]
-    a = names.index("Porto Campanhã")
-    b = names.index("Lisboa Santa Apolónia" if "Lisboa Santa Apolónia" in names else "Lisboa Oriente")
-    i,j = sorted([a,b])
-    if None in names[i:j+1] or "Coimbra-B" not in names[i:j+1] or "Lisboa Oriente" not in names[i:j+1]:
-        raise ValueError("Percurso diferente da Linha do Norte")
-    use_cp = bool(ref and [(s[0],s[1]) for s in ref["times"]] ==
-                  [(names[p], nodes[p][2]) for p in range(i,j+1)])
+    if n in IR:
+        route = [x[0] for x in IR[n]]
+        i, j = names.index(route[0]), names.index(route[-1])
+        segment = names[i:j+1]
+        if len(segment) < 3 or None in segment or segment != [s for s in route if s in segment]:
+            raise ValueError("Percurso InterRegional inválido")
+        use_cp = segment == route and ir_matches(IR[n], nodes[i:j+1])
+    else:
+        a = names.index("Porto Campanhã")
+        b = names.index("Lisboa Santa Apolónia" if "Lisboa Santa Apolónia" in names else "Lisboa Oriente")
+        i,j = sorted([a,b])
+        if None in names[i:j+1] or "Coimbra-B" not in names[i:j+1] or "Lisboa Oriente" not in names[i:j+1]:
+            raise ValueError("Percurso diferente da Linha do Norte")
+        use_cp = bool(ref and [(s[0],s[1]) for s in ref["times"]] ==
+                      [(names[p], nodes[p][2]) for p in range(i,j+1)])
     delay = re.search(r"atraso\s*(?:de|:)?\s*(\d{1,4})\s*min", status)
     start, end = nodes[0][2], nodes[-1][2]
     # Compare complete local dates, including arrivals on the following day.
@@ -131,7 +157,7 @@ def parse(n, day, raw, moment):
         stops.append([hhmm,names[p],p <= passed])
     if use_cp:
         stops = extend_braga(n, ref, stops, nodes, names, passed)
-    if "Braga" in names and len(stops) != len(nodes):
+    if n not in IR and "Braga" in names and len(stops) != len(nodes):
         # Alteração ao horário de referência: usar o percurso efetivo da IP.
         if None in names or "Braga" not in (names[0], names[-1]):
             raise ValueError("Percurso de Braga incompleto")
@@ -191,7 +217,7 @@ def gather(day, old, collect, scheduled=False):
                 rows.append(prior)
             if len(failed)>=5 and not fresh:
                 raise SystemExit("A IP não devolveu dados suficientes. Registo anterior preservado.")
-    if fresh + confirmed < 15 or (not fresh and failed):
+    if fresh + confirmed < 15 or (not fresh and any(n not in IR for n in failed)):
         raise SystemExit("Consulta insuficiente. Registo anterior preservado.")
     return dict(rev=1,date=day,rows=rows,failed=failed)
 
