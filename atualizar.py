@@ -14,6 +14,9 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "dados.json"
 CP = json.loads((ROOT / "horarios.json").read_text(encoding="utf-8"))
 BRAGA = json.loads((ROOT / "braga.json").read_text(encoding="utf-8"))
+# Partidas publicadas pela CP para o IC diário Guimarães–Lisboa.
+GUIMARAES = ["Guimarães", "Vizela", "Santo Tirso", "Trofa"]
+EXTENSIONS = {**BRAGA, "620": ["16:40", "16:49", "17:06", "17:16"]}
 IR = json.loads((ROOT / "ir.json").read_text(encoding="utf-8"))
 NUMBERS = sorted(set(CP) | set(IR) | {"522", "525", "526", "527"})
 IP = "https://servicos.infraestruturasdeportugal.pt/pt-pt/horarios"
@@ -42,7 +45,8 @@ def key(txt):
 
 NAMES = {key(s[0]): s[0] for entry in CP.values() for s in entry["times"]}
 NAMES.update({key(s): s for route in IR.values() for s, _, _ in route})
-NAMES.update({"reguengo": "Reguengo - Vale da Pedra", "reguengovpedra": "Reguengo - Vale da Pedra",
+NAMES.update({key(s): s for s in GUIMARAES})
+NAMES.update({"stotirso": "Santo Tirso", "reguengo": "Reguengo - Vale da Pedra", "reguengovpedra": "Reguengo - Vale da Pedra",
               "olivbairro": "Oliveira do Bairro", "oliveirabairro": "Oliveira do Bairro",
               "chaodemacas": "Chão de Maçãs - Fátima", "granjadoulmeiro": "Granja do Ulmeiro - Alfarelos",
               "alfarelosgranjadoulmeiro": "Granja do Ulmeiro - Alfarelos", "braga": "Braga", "nine": "Nine", "famalicao": "Famalicão",
@@ -54,29 +58,31 @@ NAMES.update({"reguengo": "Reguengo - Vale da Pedra", "reguengovpedra": "Regueng
               "campanha": "Porto Campanhã"})
 
 
-def extend_braga(n, ref, stops, nodes=None, names=None, passed=-1):
+def extend_route(n, ref, stops, nodes=None, names=None, passed=-1):
     """Use CP departures at intermediate stations and arrival at the terminus."""
-    if n not in BRAGA or not ref:
+    if n not in EXTENSIONS or not ref:
         return stops
     south = bool(ref["offset"])
-    route = ["Braga", "Nine", "Famalicão"]
+    route = GUIMARAES.copy() if n == "620" else ["Braga", "Nine", "Famalicão"]
     if not south:
         route.reverse()
     if names is not None:
-        extra = names[:3] if south else names[-3:]
+        extra = names[:len(route)] if south else names[-len(route):]
         if extra != route or len(names) != ref["length"]:
             return stops
-        if nodes[0 if south else -1][2] != BRAGA[n][0 if south else -1]:
+        if nodes[0 if south else -1][2] != EXTENSIONS[n][0 if south else -1]:
+            return stops
+        if n == "620" and not times_match([(s, t, t) for s, t in zip(route, EXTENSIONS[n])], nodes[:len(route)]):
             return stops
     offset = 0 if south else len(stops)
-    more = [[tm, name, offset+i <= passed] for i,(tm,name) in enumerate(zip(BRAGA[n], route))]
+    more = [[tm, name, offset+i <= passed] for i,(tm,name) in enumerate(zip(EXTENSIONS[n], route))]
     if south:
         return more + stops
     stops[-1][0] = ref["times"][-1][2]
     return stops + more
 
 
-def ir_matches(times, nodes):
+def times_match(times, nodes):
     # A IP pode indicar a chegada onde a CP só publica a partida.
     def minutes(t):
         return int(t[:2])*60 + int(t[3:])
@@ -99,8 +105,8 @@ def parse(n, day, raw, moment):
     if cancelled and not nodes and ref:
         return dict(n=n, k="s", delay="", at=moment.strftime("%H:%M:%S"), checked=moment.date().isoformat(),
                     partial=bool(re.search("parcial|entre ", status)),
-                    longer=n not in BRAGA and len(ref["times"]) < ref["length"],
-                    stops=extend_braga(n, ref, [[a if i == len(ref["times"])-1 else b, name, False]
+                    longer=n not in EXTENSIONS and len(ref["times"]) < ref["length"],
+                    stops=extend_route(n, ref, [[a if i == len(ref["times"])-1 else b, name, False]
                            for i, (name,a,b) in enumerate(ref["times"])]))
     if not nodes or any(not isinstance(p, bool) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", t or "")
                         for name,p,t in nodes):
@@ -112,7 +118,7 @@ def parse(n, day, raw, moment):
         segment = names[i:j+1]
         if len(segment) < 3 or None in segment or segment != [s for s in route if s in segment]:
             raise ValueError("Percurso InterRegional inválido")
-        use_cp = segment == route and ir_matches(IR[n], nodes[i:j+1])
+        use_cp = segment == route and times_match(IR[n], nodes[i:j+1])
     else:
         a = names.index("Porto Campanhã")
         b = names.index("Lisboa Santa Apolónia" if "Lisboa Santa Apolónia" in names else "Lisboa Oriente")
@@ -156,11 +162,12 @@ def parse(n, day, raw, moment):
         prev = minutes
         stops.append([hhmm,names[p],p <= passed])
     if use_cp:
-        stops = extend_braga(n, ref, stops, nodes, names, passed)
-    if n not in IR and "Braga" in names and len(stops) != len(nodes):
+        stops = extend_route(n, ref, stops, nodes, names, passed)
+    terminus = "Guimarães" if n == "620" else "Braga"
+    if n not in IR and terminus in names and len(stops) != len(nodes):
         # Alteração ao horário de referência: usar o percurso efetivo da IP.
-        if None in names or "Braga" not in (names[0], names[-1]):
-            raise ValueError("Percurso de Braga incompleto")
+        if None in names or terminus not in (names[0], names[-1]):
+            raise ValueError(f"Percurso de {terminus} incompleto")
         stops = [[x[2], names[p], p <= passed] for p,x in enumerate(nodes)]
         use_cp = False
     return dict(n=n, k=k, at=moment.strftime("%H:%M:%S"), checked=moment.date().isoformat(),
@@ -195,7 +202,7 @@ def gather(day, old, collect, scheduled=False):
     rows, failed, fresh, confirmed = [], [], 0, 0
     for n in NUMBERS:
         prior = previous.get(n)
-        if scheduled and prior and prior["k"] == "r" and not (n in BRAGA and prior.get("longer")):
+        if scheduled and prior and prior["k"] == "r" and not (n in EXTENSIONS and prior.get("longer")):
             # A confirmed arrival needs no further requests during this service day.
             rows.append(prior)
             confirmed += 1
