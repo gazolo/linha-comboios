@@ -12,7 +12,7 @@ class TestInterRegional(unittest.TestCase):
                        datetime.fromisoformat(day+"T14:00:00"))
 
     def test_calendar_candidates(self):
-        self.assertEqual(set(a.IR),set("820 821 830 831 930 931 932 933".split()))
+        self.assertEqual(set(a.IR),set("820 821 830 831 850 852 854 856 930 931 932 933".split()))
         self.assertTrue(set(a.IR).issubset(a.NUMBERS))
         for n, times in a.IR.items():
             row = self.read(n)
@@ -37,7 +37,9 @@ class TestInterRegional(unittest.TestCase):
             self.assertIn("Nine", [s for _,s,_ in r["stops"]])
             self.assertNotIn("Braga", [s for _,s,_ in r["stops"]])
         self.assertEqual(self.read("831")["stops"][-1][:2],["09:33","Nine"])
-        self.assertEqual(self.read("830")["stops"][0][:2],["19:39","Nine"])
+        self.assertIn(["19:39","Nine",False],self.read("830")["stops"])
+        self.assertEqual(self.read("830")["stops"][0][:2],["18:19","Valença"])
+        self.assertEqual(self.read("830")["stops"][-1][:2],["22:35","Figueira da Foz"])
 
     def test_ip_divergence(self):
         nodes = [[s,False,t] for s,t,_ in a.IR["821"]]

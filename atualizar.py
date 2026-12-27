@@ -16,7 +16,12 @@ CP = json.loads((ROOT / "horarios.json").read_text(encoding="utf-8"))
 BRAGA = json.loads((ROOT / "braga.json").read_text(encoding="utf-8"))
 # Partidas publicadas pela CP para o IC diário Guimarães–Lisboa.
 GUIMARAES = ["Guimarães", "Vizela", "Santo Tirso", "Trofa"]
-EXTENSIONS = {**BRAGA, "620": ["16:40", "16:49", "17:06", "17:16"]}
+VALENCA = ["Valença", "Vila Nova de Cerveira", "Caminha", "Âncora-Praia", "Viana do Castelo",
+           "Barroselas", "Barcelos", "Nine", "Famalicão", "Trofa"]
+SOUTH = {"620": GUIMARAES, "730": VALENCA}
+EXTENSIONS = {**BRAGA, "620": ["16:40", "16:49", "17:06", "17:16"],
+              "730": ["06:52", "07:01", "07:09", "07:15", "07:24",
+                      "07:37", "07:51", "08:01", "08:07", "08:14"]}
 IR = json.loads((ROOT / "ir.json").read_text(encoding="utf-8"))
 NUMBERS = sorted(set(CP) | set(IR) | {"522", "525", "526", "527"})
 IP = "https://servicos.infraestruturasdeportugal.pt/pt-pt/horarios"
@@ -45,7 +50,15 @@ def key(txt):
 
 NAMES = {key(s[0]): s[0] for entry in CP.values() for s in entry["times"]}
 NAMES.update({key(s): s for route in IR.values() for s, _, _ in route})
-NAMES.update({key(s): s for s in GUIMARAES})
+NAMES.update({key(s): s for s in GUIMARAES + VALENCA})
+NAMES.update({"vncerveira": "Vila Nova de Cerveira", "vndecerveira": "Vila Nova de Cerveira",
+              "vilanovacerveira": "Vila Nova de Cerveira", "ancora": "Âncora-Praia",
+              "vilapraiadeancora": "Âncora-Praia", "vilapraiaancora": "Âncora-Praia",
+              "vianacastelo": "Viana do Castelo", "vcastelo": "Viana do Castelo",
+              "areia": "Areia - Darque", "moledo": "Moledo do Minho", "moledominho": "Moledo do Minho",
+              "sraneves": "Senhora das Neves", "sradasneves": "Senhora das Neves",
+              "portosbento": "Porto São Bento", "sbento": "Porto São Bento",
+              "figueiradafoz": "Figueira da Foz", "figueirafoz": "Figueira da Foz"})
 NAMES.update({"stotirso": "Santo Tirso", "reguengo": "Reguengo - Vale da Pedra", "reguengovpedra": "Reguengo - Vale da Pedra",
               "olivbairro": "Oliveira do Bairro", "oliveirabairro": "Oliveira do Bairro",
               "chaodemacas": "Chão de Maçãs - Fátima", "granjadoulmeiro": "Granja do Ulmeiro - Alfarelos",
@@ -63,7 +76,7 @@ def extend_route(n, ref, stops, nodes=None, names=None, passed=-1):
     if n not in EXTENSIONS or not ref:
         return stops
     south = bool(ref["offset"])
-    route = GUIMARAES.copy() if n == "620" else ["Braga", "Nine", "Famalicão"]
+    route = SOUTH.get(n, ["Braga", "Nine", "Famalicão"]).copy()
     if not south:
         route.reverse()
     if names is not None:
@@ -72,7 +85,7 @@ def extend_route(n, ref, stops, nodes=None, names=None, passed=-1):
             return stops
         if nodes[0 if south else -1][2] != EXTENSIONS[n][0 if south else -1]:
             return stops
-        if n == "620" and not times_match([(s, t, t) for s, t in zip(route, EXTENSIONS[n])], nodes[:len(route)]):
+        if n in SOUTH and not times_match([(s, t, t) for s, t in zip(route, EXTENSIONS[n])], nodes[:len(route)]):
             return stops
     offset = 0 if south else len(stops)
     more = [[tm, name, offset+i <= passed] for i,(tm,name) in enumerate(zip(EXTENSIONS[n], route))]
@@ -101,7 +114,7 @@ def parse(n, day, raw, moment):
     nodes = raw.get("nodes", [])
     ref = CP.get(n)
     if n in IR:
-        ref = dict(times=IR[n], length=len(IR[n]) + int(n not in ("820", "821")))
+        ref = dict(times=IR[n], length=len(IR[n]) + int(n in ("831", "930", "931", "932", "933")))
     if cancelled and not nodes and ref:
         return dict(n=n, k="s", delay="", at=moment.strftime("%H:%M:%S"), checked=moment.date().isoformat(),
                     partial=bool(re.search("parcial|entre ", status)),
@@ -163,7 +176,7 @@ def parse(n, day, raw, moment):
         stops.append([hhmm,names[p],p <= passed])
     if use_cp:
         stops = extend_route(n, ref, stops, nodes, names, passed)
-    terminus = "Guimarães" if n == "620" else "Braga"
+    terminus = SOUTH[n][0] if n in SOUTH else "Braga"
     if n not in IR and terminus in names and len(stops) != len(nodes):
         # Alteração ao horário de referência: usar o percurso efetivo da IP.
         if None in names or terminus not in (names[0], names[-1]):
@@ -202,7 +215,8 @@ def gather(day, old, collect, scheduled=False):
     rows, failed, fresh, confirmed = [], [], 0, 0
     for n in NUMBERS:
         prior = previous.get(n)
-        if scheduled and prior and prior["k"] == "r" and not (n in EXTENSIONS and prior.get("longer")):
+        needs_extension = (n in EXTENSIONS or n == "830") and prior and prior.get("longer")
+        if scheduled and prior and prior["k"] == "r" and not needs_extension:
             # A confirmed arrival needs no further requests during this service day.
             rows.append(prior)
             confirmed += 1
