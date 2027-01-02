@@ -189,6 +189,77 @@ def parse(n, day, raw, moment):
                 partial=cancelled and bool(re.search("parcial|entre ", status)))
 
 
+def parse_ip(n, day, payload, now):
+    """Converter a resposta pública da IP para o mesmo formato da ficha."""
+    info = payload.get("response") if isinstance(payload, dict) else None
+    if not isinstance(info, dict):
+        raise ValueError("Formato desconhecido da IP")
+    if {"DataHoraOrigem", "NodesPassagemComboio", "SituacaoComboio"} <= info.keys() and all(
+            value is None for value in info.values()):
+        return None
+    origin = info["DataHoraOrigem"]
+    if not isinstance(origin, str):
+        raise ValueError("Sem data de origem")
+    date = datetime.strptime(origin, "%d/%m/%Y %H:%M:%S").date().isoformat()
+    if date != day or str(info.get("NComboio", n)) != n:
+        raise ValueError("Data ou comboio diferente do pedido")
+    status = info["SituacaoComboio"]
+    stops = info["NodesPassagemComboio"]
+    if not isinstance(status, str) or not isinstance(stops, list):
+        raise ValueError("Resposta incompleta")
+    nodes = []
+    for stop in stops:
+        name, passed, stamp = stop["NomeEstacao"], stop["ComboioPassou"], stop["HoraProgramada"]
+        if not isinstance(name, str) or not isinstance(stamp, str) or not isinstance(passed, bool):
+            raise ValueError("Paragem inválida")
+        nodes.append([name.strip(), passed, stamp.strip()])
+    return parse(n, day, dict(n=n, date=date, status=status.strip(), nodes=nodes), now)
+
+
+def fetch_ip(page, host, n, day):
+    url = f"https://{host}.infraestruturasdeportugal.pt/negocios-e-servicos/horarios-ncombio/{n}/{day}"
+    response = page.request.get(url, timeout=12000, max_redirects=2)
+    try:
+        if response.status in (403, 429):
+            raise SystemExit(f"Consulta recusada pela IP (HTTP {response.status}). Dados anteriores preservados.")
+        if not response.ok:
+            raise ValueError(f"HTTP {response.status}")
+        data = response.json()
+        now = datetime.now(LISBON)
+        if service_day(now) != day:
+            raise SystemExit("Mudou o dia de serviço.")
+        return parse_ip(n, day, data, now)
+    finally:
+        response.dispose()
+
+
+def collector(page, day):
+    # Uma via indisponível não deve atrasar cada um dos comboios.
+    sources = ["servicos", "www", "ficha"]
+    failures = dict.fromkeys(sources, 0)
+    def collect(n):
+        for source in sources.copy():
+            time.sleep(0.65)
+            try:
+                row = (scrape(page, n, day) if source == "ficha"
+                       else fetch_ip(page, source, n, day))
+            except (BrowserError, ValueError, KeyError, TypeError, IndexError) as err:
+                failures[source] += 1
+                reason = str(err).splitlines()[0][:130] if isinstance(err, ValueError) and str(err) else type(err).__name__
+                print(f"IP {source} · {n} · {reason}", flush=True)
+                if failures[source] >= 2 and len(sources) > 1:
+                    sources.remove(source)
+                continue
+            failures[source] = 0
+            if sources[0] != source:
+                print(f"Consulta pela via {source} da IP.", flush=True)
+                sources.remove(source)
+                sources.insert(0, source)
+            return row
+        raise ValueError("Sem resposta válida da IP")
+    return collect
+
+
 def scrape(page, n, day):
     response = page.goto(f"{IP}?nComboio={n}&data={day}", wait_until="domcontentloaded", timeout=25000)
     if response and response.status in (403,429):
@@ -249,9 +320,7 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         page = browser.new_page(locale="pt-PT", timezone_id="Europe/Lisbon")
-        def collect(n):
-            time.sleep(0.65)
-            return scrape(page,n,day)
+        collect = collector(page, day)
         automatic = os.getenv("LINHA_AUTO") == "1" or os.getenv("GITHUB_EVENT_NAME") == "schedule"
         payload = gather(day, old, collect, scheduled=automatic)
         browser.close()
